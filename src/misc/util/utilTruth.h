@@ -74,7 +74,7 @@ static word s_Truths6Neg[6] = {
     ABC_CONST(0x00000000FFFFFFFF)
 };
 
-static word s_Truth26[2][6] = {
+static const word s_Truth26[2][6] = {
     {
         ABC_CONST(0xAAAAAAAAAAAAAAAA),
         ABC_CONST(0xCCCCCCCCCCCCCCCC),
@@ -162,6 +162,9 @@ static inline int Abc_TtBitCount16( int i ) { return __builtin_popcount( i & 0xf
 ////////////////////////////////////////////////////////////////////////
 ///                    FUNCTION DECLARATIONS                         ///
 ////////////////////////////////////////////////////////////////////////
+
+// utilIsop.c
+extern int Abc_IsopCnf( word * pFunc, int nVars, int nCubeLim, int * pCover );
 
 /**Function*************************************************************
 
@@ -1653,7 +1656,7 @@ static inline void Abc_TtPrintBinary( word * pTruth, int nVars )
     assert( nVars >= 2 );
     for ( pThis = pTruth; pThis < pLimit; pThis++ )
         for ( k = 0; k < Limit; k++ )
-            printf( "%d", Abc_InfoHasBit( (unsigned *)pThis, k ) );
+            printf( "%d", Abc_TtGetBit( pThis, k ) );
     printf( "\n" );
 }
 static inline void Abc_TtPrintBinary1( FILE * pFile, word * pTruth, int nVars )
@@ -1916,7 +1919,7 @@ static inline int Abc_Tt6IsXorType( word t, int nVars )
 ***********************************************************************/
 static inline word Abc_Tt6Flip( word Truth, int iVar )
 {
-    return Truth = ((Truth << (1 << iVar)) & s_Truths6[iVar]) | ((Truth & s_Truths6[iVar]) >> (1 << iVar));
+    return ((Truth << (1 << iVar)) & s_Truths6[iVar]) | ((Truth & s_Truths6[iVar]) >> (1 << iVar));
 }
 static inline void Abc_TtFlip( word * pTruth, int nWords, int iVar )
 {
@@ -1979,9 +1982,11 @@ static inline void Abc_TtSwapAdjacent( word * pTruth, int nWords, int iVar )
 }
 static inline word Abc_Tt6SwapVars( word t, int iVar, int jVar )
 {
-    word * s_PMasks = s_PPMasks[iVar][jVar];
-    int shift = (1 << jVar) - (1 << iVar);
-    assert( iVar < jVar );
+    word * s_PMasks;
+    int shift;
+    assert( 0 <= iVar && iVar < jVar && jVar < 6 );
+    s_PMasks = s_PPMasks[iVar][jVar];
+    shift = (1 << jVar) - (1 << iVar);
     return (t & s_PMasks[0]) | ((t & s_PMasks[1]) << shift) | ((t & s_PMasks[2]) >> shift);
 }
 static inline void Abc_TtSwapVars( word * pTruth, int nVars, int iVar, int jVar )
@@ -3199,6 +3204,7 @@ static inline word Abc_TtCheckDecOutOne7( word * t, int * piVar, int * pType )
             Abc_TtSwapVars( t, 7, 6, v );
             Type2 = Abc_TtCheckOutDec( t, 7, 6, Out );
             assert( Type == Type2 );
+            (void)Type2;
             *piVar = v;
             *pType = Type;
             return Out[0];
@@ -3214,6 +3220,7 @@ static inline word Abc_TtCheckDecOutOne8( word * t, int * piVar1, int * piVar2, 
             Abc_TtSwapVars( t, 8, 7, v );
             Type12 = Abc_TtCheckOutDec( t, 8, 7, Out );
             assert( Type1 == Type12 );
+            (void)Type12;
             *piVar1 = v;
             *pType1 = Type1;
             break;
@@ -3226,6 +3233,7 @@ static inline word Abc_TtCheckDecOutOne8( word * t, int * piVar1, int * piVar2, 
             Abc_TtSwapVars( Out, 7, 6, v );
             Type22 = Abc_TtCheckOutDec(Out, 7, 6, Out2);
             assert( Type2 == Type22 );
+            (void)Type22;
             *piVar2 = v;
             *pType2 = Type2;
             assert( *piVar2 < *piVar1 );
@@ -3481,7 +3489,7 @@ static inline int Abc_TtEvalLut4( int Ins[4], int Lut, int nVars )
             Cube &= ((k >> i) & 1) ? Ins[i] : ~Ins[i];
         Res |= Cube;
     }
-    return Res & ~(~0 << (1<<nVars));
+    return Res & ~(~0u << (1<<nVars));
 }
 
 
@@ -3560,6 +3568,7 @@ static inline int Abc_TtVerifyBiDec( word * pTruth, int nVars, int This, int Tha
     int nThat = Abc_TtBitCount16(That);
     int i, k, nWords = Abc_TtWordNum(nVars);
     word pThis[64] = {wThis}, pThat[64] = {wThat};
+    (void)nSuppLim;
     assert( nVars <= 12 );
     for ( i = 0; i < nVars; i++ )
         pVarsAll[i] = i;
@@ -3761,8 +3770,6 @@ static inline void Abc_TtProcessBiDecExperiment()
     Abc_TtDeriveBiDec( &t, nVars, resThis, resThat, nSuppLim, &This, &That );
 //    Dau_DsdPrintFromTruth( &This, Abc_TtBitCount16(resThis) );
 //    Dau_DsdPrintFromTruth( &That, Abc_TtBitCount16(resThat) );
-    nVars = nSuppLim;
-    This = s_Truth26[0][0];
 }
 
 /**Function*************************************************************
@@ -3924,6 +3931,7 @@ static inline void Abc_TtTestFullySymmetric()
     //Abc_TtXorBit( pTruth, 171 );
     PolarOut = Abc_TtIsFullySymmetric( pTruth, 8 );
     assert( PolarIn == PolarOut );
+    (void)PolarOut;
 }
 
 

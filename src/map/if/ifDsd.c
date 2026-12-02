@@ -338,7 +338,7 @@ void If_DsdManFree( If_DsdMan_t * p, int fVerbose )
         If_DsdManPrint( p, NULL, 0, 0, 0, 0, 0 );
     if ( fVerbose )
     {
-        char FileName[10];
+        char FileName[32];
         for ( v = 3; v <= p->nVars; v++ )
         {
             sprintf( FileName, "dumpdsd%02d", v );
@@ -1981,7 +1981,10 @@ unsigned If_DsdManCheckXY_int( If_DsdMan_t * p, int iDsd, int LutSize, int fDeri
                 if ( fVerbose )
                 printf( "    " );
                 if ( fVerbose )
-                Abc_TtPrintBinary( (word *)&Mask, 4 ); 
+                {
+                    word MaskWord = (unsigned)Mask;
+                    Abc_TtPrintBinary( &MaskWord, 4 );
+                }
                 if ( fVerbose )
                 printf( "    Using multi-input AND/XOR node\n" );
                 return Mask;
@@ -1995,7 +1998,10 @@ unsigned If_DsdManCheckXY_int( If_DsdMan_t * p, int iDsd, int LutSize, int fDeri
                 if ( fVerbose )
                 printf( "    " );
                 if ( fVerbose )
-                Abc_TtPrintBinary( (word *)&Mask, 4 ); 
+                {
+                    word MaskWord = (unsigned)Mask;
+                    Abc_TtPrintBinary( &MaskWord, 4 );
+                }
                 if ( fVerbose )
                 printf( "    Using multi-input MUX node\n" );
                 return Mask;
@@ -2335,7 +2341,7 @@ int If_CutDsdBalanceEval( If_Man_t * p, If_Cut_t * pCut, Vec_Int_t * vAig )
     {
         assert( Abc_Lit2Var(If_CutDsdLit(p, pCut)) == 0 );
         if ( vAig )
-            Vec_IntPush( vAig, Abc_LitIsCompl(If_CutDsdLit(p, pCut)) );
+            Vec_IntPush( vAig, Abc_LitIsCompl(If_CutDsdLit(p, pCut)) ^ pCut->fCompl );
         pCut->Cost = 0;
         return 0;
     }
@@ -2345,7 +2351,7 @@ int If_CutDsdBalanceEval( If_Man_t * p, If_Cut_t * pCut, Vec_Int_t * vAig )
         if ( vAig )
             Vec_IntPush( vAig, 0 );
         if ( vAig )
-            Vec_IntPush( vAig, Abc_LitIsCompl(If_CutDsdLit(p, pCut)) );
+            Vec_IntPush( vAig, Abc_LitIsCompl(If_CutDsdLit(p, pCut)) ^ pCut->fCompl );
         pCut->Cost = 0;
         return (int)If_ObjCutBest(If_CutLeaf(p, pCut, 0))->Delay;
     }

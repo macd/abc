@@ -27,12 +27,12 @@
 
 #include "base/abc/abc.h"
 #include "base/main/mainInt.h"
+#include "base/sn/sn.h"
 #include "cmd.h"
 #include "cmdInt.h"
 #include "misc/util/utilSignal.h"
 
 ABC_NAMESPACE_IMPL_START
-void Sn_ForgetGiaDescriptor( Abc_Frame_t * pAbc );
 
 ////////////////////////////////////////////////////////////////////////
 ///                        DECLARATIONS                              ///
@@ -606,6 +606,7 @@ int Cmd_CommandAbcPlugIn( Abc_Frame_t * pAbc, int argc, char ** argv )
         {
             Gia_ManStopP( &pAbc->pGia );
             pAbc->pGia = pGia;                
+            Abc_FrameSetGias(pAbc, NULL, 0, 0);
             Sn_ForgetGiaDescriptor(pAbc);
         }
     }    

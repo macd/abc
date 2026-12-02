@@ -22,7 +22,11 @@
 #include "mainInt.h"
 #include "bool/dec/dec.h"
 #include "map/if/if.h"
+#include "aig/aig/aig.h"
+#include "opt/dar/dar.h"
 #include "aig/miniaig/ndr.h"
+#include "misc/util/abc_io.h"
+#include <errno.h>
 
 #ifdef ABC_USE_CUDD
 #include "bdd/extrab/extraBdd.h"
@@ -68,7 +72,12 @@ void *      Abc_FrameReadManDd()                             { if ( s_GlobalFram
 void *      Abc_FrameReadManDec()                            { if ( s_GlobalFrame->pManDec == NULL ) s_GlobalFrame->pManDec = Dec_ManStart();                                        return s_GlobalFrame->pManDec; } 
 void *      Abc_FrameReadManDsd()                            { return s_GlobalFrame->pManDsd;      } 
 void *      Abc_FrameReadManDsd2()                           { return s_GlobalFrame->pManDsd2;     }
-void *      Abc_FrameReadManDar()                            { return s_GlobalFrame->pManDar;      }
+void *      Abc_FrameReadManDar()
+{
+    if ( !s_GlobalFrame->pManDar && s_GlobalFrame->fSolverChild )
+        s_GlobalFrame->pManDar = Dar_LibRead();
+    return s_GlobalFrame->pManDar;
+}
 void *      Abc_FrameReadManCnf()                            { return s_GlobalFrame->pManCnf;      }
 void *      Abc_FrameReadManAigR()                           { return s_GlobalFrame->pManAigR;     }
 void *      Abc_FrameReadManNpn()                            { return s_GlobalFrame->pManNpn;      }
@@ -129,7 +138,13 @@ int         Abc_FrameIsBatchMode()                           { return s_GlobalFr
 void        Abc_FrameSetBatchMode( int Mode )                { if ( s_GlobalFrame ) s_GlobalFrame->fBatchMode = Mode;             } 
 
 int         Abc_FrameIsBridgeMode()                          { return s_GlobalFrame ? s_GlobalFrame->fBridgeMode : 0;             } 
-void        Abc_FrameSetBridgeMode()                         { if ( s_GlobalFrame ) s_GlobalFrame->fBridgeMode = 1;               } 
+void        Abc_FrameSetBridgeMode()
+{
+    if ( s_GlobalFrame && s_GlobalFrame->pLog )
+        fprintf( s_GlobalFrame->Err, "Cannot enable bridge mode for a captured frame.\n" );
+    else if ( s_GlobalFrame )
+        s_GlobalFrame->fBridgeMode = 1;
+}
 
 char *      Abc_FrameReadDrivingCell()                       { return s_GlobalFrame->pDrivingCell;    }              
 float       Abc_FrameReadMaxLoad()                           { return s_GlobalFrame->MaxLoad;         }      
@@ -274,6 +289,8 @@ void Abc_FrameDeallocate( Abc_Frame_t * p )
     ABC_FREE( p->pBoxes );
     
 
+    if ( p->pLog )
+        fclose( p->pLog );
     if ( s_GlobalFrame == p )
         s_GlobalFrame = NULL;
     ABC_FREE( p );
@@ -364,6 +381,41 @@ Gia_Man_t * Abc_FrameReadGia( Abc_Frame_t * p )
 
 /**Function*************************************************************
 
+  Synopsis    [Borrows the current vector of level-indexed AIG witnesses.]
+
+  Description [The frame owns both the vector and its non-NULL entries.
+  Abc_FrameReadGiasLutSize gives the LUT width for mapped levels, or zero
+  when the vector uses AND levels. Standard-cell witnesses are packed in
+  increasing pin delay and use -1.]
+
+***********************************************************************/
+Vec_Ptr_t * Abc_FrameReadGias( Abc_Frame_t * p )
+{
+    return p->pGias;
+}
+
+/**Function*************************************************************
+
+  Synopsis    [Returns LUT width, zero for AND levels, or -1 for cell delays.]
+
+***********************************************************************/
+int Abc_FrameReadGiasLutSize( Abc_Frame_t * p )
+{
+    return p->nGiasLutSize;
+}
+
+/**Function*************************************************************
+
+  Synopsis    [Returns the cell witness library signature, or zero for AIGs and LUTs.]
+
+***********************************************************************/
+word Abc_FrameReadGiasLibSignature( Abc_Frame_t * p )
+{
+    return p->GiasLibSignature;
+}
+
+/**Function*************************************************************
+
   Synopsis    []
 
   Description []
@@ -392,6 +444,37 @@ FILE * Abc_FrameReadOut( Abc_Frame_t * p )
 FILE * Abc_FrameReadErr( Abc_Frame_t * p )
 {
     return p->Err;
+}
+
+/**Function*************************************************************
+
+  Synopsis    [Copies a quiescent log without changing its write position.]
+
+***********************************************************************/
+int Abc_FrameCopyLog( Abc_Frame_t * p, FILE * pFile )
+{
+    char Buffer[4096];
+    fpos_t Pos;
+    size_t nBytes;
+    int fOk = 1;
+    if ( p == NULL || p->pLog == NULL || pFile == NULL || pFile == p->pLog )
+    {
+        errno = EINVAL;
+        return 0;
+    }
+    if ( (fflush)(p->pLog) || fgetpos(p->pLog, &Pos) || fseek(p->pLog, 0, SEEK_SET) )
+        return 0;
+    while ( (nBytes = fread(Buffer, 1, sizeof(Buffer), p->pLog)) != 0 )
+        if ( (fwrite)(Buffer, 1, nBytes, pFile) != nBytes )
+        {
+            fOk = 0;
+            break;
+        }
+    if ( ferror(p->pLog) || (fflush)(pFile) )
+        fOk = 0;
+    if ( fsetpos(p->pLog, &Pos) )
+        fOk = 0;
+    return fOk;
 }
 
 /**Function*************************************************************
@@ -622,12 +705,40 @@ void Abc_FrameDeleteAllNetworks( Abc_Frame_t * p )
         Abc_NtkDelete( pNtk );
     // set the current network empty
     p->pNtkCur = NULL;
+    Abc_FrameSetGias( p, NULL, 0, 0 );
 //    fprintf( p->Out, "All networks have been deleted.\n" );
     Gia_ManStopP( &p->pGia );
     Gia_ManStopP( &p->pGia2 );
     Gia_ManStopP( &p->pGiaBest );
     Gia_ManStopP( &p->pGiaBest2 );
     Gia_ManStopP( &p->pGiaSaved );
+}
+
+/**Function*************************************************************
+
+  Synopsis    [Installs the witness vector and its mapping metadata together.]
+
+  Description [The frame owns the vector and each distinct non-NULL witness.
+  A witness may occupy several slots. Entries in a new vector must be owned
+  independently of the current GIA and of the vector being replaced. Passing
+  the installed vector updates its metadata. Passing NULL clears the set.
+  Use width zero for AIGs, a positive LUT width, or -1 with a cell library signature.]
+
+***********************************************************************/
+void Abc_FrameSetGias( Abc_Frame_t * p, Vec_Ptr_t * vNew, int nLutSize, word LibSignature )
+{
+    Gia_Man_t * pGia;
+    int i;
+    if ( p->pGias && p->pGias != vNew )
+    {
+        Vec_PtrUniqify( p->pGias, NULL );
+        Vec_PtrForEachEntry( Gia_Man_t *, p->pGias, pGia, i )
+            if ( pGia ) Gia_ManStop( pGia );
+        Vec_PtrFree( p->pGias );
+    }
+    p->pGias = vNew;
+    p->nGiasLutSize = vNew ? nLutSize : 0;
+    p->GiasLibSignature = vNew && nLutSize == -1 ? LibSignature : 0;
 }
 
 /**Function*************************************************************
@@ -655,6 +766,65 @@ Abc_Frame_t * Abc_FrameCreate()
 {
     Abc_Frame_t * pAbc = Abc_FrameAllocate();
     Abc_Frame_t * pPrevious = Abc_FrameEnter( pAbc );
+    Abc_FrameInit( pAbc );
+    Abc_FrameLeave( pPrevious );
+    return pAbc;
+}
+
+/**Function*************************************************************
+
+  Synopsis    [Creates a private frame using the calling thread's output destinations.]
+
+  Description [The caller owns the streams and keeps them open through
+  destruction of the child. The streams also capture initialization. ]
+
+  SideEffects []
+
+  SeeAlso     [Abc_FrameCreate Abc_FrameCreateWithLog]
+
+***********************************************************************/
+Abc_Frame_t * Abc_FrameCreateChildMode( int fSolverChild )
+{
+    Abc_Frame_t * pAbc = Abc_FrameAllocate(), * pPrevious;
+    pAbc->fSolverChild = fSolverChild;
+    pAbc->Out = Abc_IoReadOut();
+    pAbc->Err = Abc_IoReadErr();
+    pPrevious = Abc_FrameEnter( pAbc );
+    Abc_FrameInit( pAbc );
+    Abc_FrameLeave( pPrevious );
+    return pAbc;
+}
+
+Abc_Frame_t * Abc_FrameCreateChild( void )
+{
+    return Abc_FrameCreateChildMode( 0 );
+}
+
+/**Function*************************************************************
+
+  Synopsis    [Creates a frame owning an isolated temporary log file.]
+
+  Description [Returns NULL if capture is unavailable or log creation fails.
+  Both streams, including initialization messages, go into the owned log.
+  Frames are initialized/destroyed serially; workers must join before copying
+  the log or destroying its frame. Ordinary Abc_FrameCreate is unchanged.]
+
+***********************************************************************/
+Abc_Frame_t * Abc_FrameCreateWithLog( void )
+{
+    Abc_Frame_t * pAbc, * pPrevious;
+    FILE * pLog;
+    if ( !Abc_IoIsEnabled() )
+    {
+        errno = ENOSYS;
+        return NULL;
+    }
+    pLog = tmpfile();
+    if ( pLog == NULL )
+        return NULL;
+    pAbc = Abc_FrameAllocate();
+    pAbc->Out = pAbc->Err = pAbc->pLog = pLog;
+    pPrevious = Abc_FrameEnter( pAbc );
     Abc_FrameInit( pAbc );
     Abc_FrameLeave( pPrevious );
     return pAbc;
@@ -747,6 +917,21 @@ Abc_Frame_t * Abc_FrameGetGlobalFrame()
 Abc_Frame_t * Abc_FrameReadGlobalFrame()
 {
     return s_GlobalFrame;
+}
+
+/**Function*************************************************************
+
+  Synopsis    [Returns the NF2 library caches for the current ABC frame.]
+
+  Description [An explicitly created frame can move between idle workers.
+  Calls using the standalone mapper without a frame retain the thread-local
+  caches and explicit cleanup provided by that interface.]
+
+***********************************************************************/
+Abc_Nf2Cache_t * Abc_FrameReadNf2Cache( void )
+{
+    static ABC_THREAD_LOCAL Abc_Nf2Cache_t Standalone;
+    return s_GlobalFrame ? &s_GlobalFrame->Nf2Cache : &Standalone;
 }
 
 /**Function*************************************************************
